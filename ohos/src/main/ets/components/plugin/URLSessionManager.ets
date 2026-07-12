@@ -4,6 +4,7 @@ import { http } from '@kit.NetworkKit';
 import { uri } from '@kit.ArkTS';
 import bundleManager from '@ohos.bundle.bundleManager';
 import fs from '@ohos.file.fs';
+import webSocket from '@ohos.net.webSocket';
 import util from '@ohos.util';
 
 export interface StoredClientCert {
@@ -137,6 +138,53 @@ export class URLSessionManager {
       clientCert.keyPassword = cert.keyPassword;
     }
     options.clientCert = clientCert;
+  }
+
+  static applyToWebSocketOptions(
+    context: common.Context | undefined,
+    options: webSocket.WebSocketRequestOptions,
+    requestUrl?: string,
+  ): void {
+    if (!context) {
+      return;
+    }
+
+    const requestState = URLSessionManager.loadRequestState(context);
+    const mergedHeaders = URLSessionManager.toHeaderRecord(options.header);
+    Object.keys(requestState.headers).forEach((key) => {
+      if (mergedHeaders[key] === undefined) {
+        mergedHeaders[key] = requestState.headers[key];
+      }
+    });
+    if (mergedHeaders['User-Agent'] === undefined && mergedHeaders['user-agent'] === undefined) {
+      mergedHeaders['User-Agent'] = URLSessionManager.USER_AGENT;
+    }
+
+    const effectiveHeaders = requestUrl
+      ? URLSessionManager.applyCookieHeaders(
+          mergedHeaders,
+          URLSessionManager.loadCookies(context),
+          requestUrl,
+        )
+      : mergedHeaders;
+
+    const validationHeaders = URLSessionManager.filterRemoteValidationHeaders(effectiveHeaders);
+    if (Object.keys(validationHeaders.headers).length > 0) {
+      options.header = validationHeaders.headers;
+    } else {
+      options.header = {};
+    }
+
+    const caPath = URLSessionManager.caBundlePath(context);
+    const caAccessible = URLSessionManager.safeAccess(caPath);
+    console.info(`[URLSessionManager] applyToWebSocketOptions: filesDir=${context.filesDir} caPath=${caPath} accessible=${caAccessible}`);
+    if (!validationHeaders.skip && caAccessible) {
+      options.caPath = caPath;
+      console.info(`[URLSessionManager] applyToWebSocketOptions: CA bundle applied to websocket options`);
+    }
+    if (validationHeaders.skip) {
+      options.skipServerCertVerification = true;
+    }
   }
 
   private static filterRemoteValidationHeaders(headers: Record<string, string>): RemoteValidationHeaderResult {

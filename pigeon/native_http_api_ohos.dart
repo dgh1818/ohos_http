@@ -59,6 +59,20 @@ class NativeHttpMultipartRequestOhos {
   );
 }
 
+class NativeWebSocketRequestOhos {
+  String url;
+  Map<String, String> headers;
+  List<String> protocols;
+  int? connectTimeoutMs;
+
+  NativeWebSocketRequestOhos(
+    this.url,
+    this.headers,
+    this.protocols,
+    this.connectTimeoutMs,
+  );
+}
+
 @ConfigurePigeon(
   PigeonOptions(
     dartOut: 'lib/src/native_http_api_ohos.g.dart',
@@ -85,6 +99,18 @@ abstract class NativeHttpApiOhos {
   );
 
   void cancelMultipartRequest(int requestId);
+
+  @async
+  String connectWebSocket(int socketId, NativeWebSocketRequestOhos request);
+
+  @async
+  void sendWebSocketText(int socketId, String text);
+
+  @async
+  void sendWebSocketBytes(int socketId, Uint8List bytes);
+
+  @async
+  void closeWebSocket(int socketId, int code, String reason);
 }
 
 @FlutterApi()
@@ -103,4 +129,16 @@ abstract class NativeHttpFlutterApiOhos {
 
   @async
   void onUploadProgress(int requestId, int bytesSent, int totalBytes);
+
+  @async
+  void onWebSocketText(int socketId, String text);
+
+  @async
+  void onWebSocketBytes(int socketId, Uint8List bytes);
+
+  @async
+  void onWebSocketClosed(int socketId, int code, String reason);
+
+  @async
+  void onWebSocketError(int socketId, String code, String message);
 }

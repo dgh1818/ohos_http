@@ -4,9 +4,9 @@ import { BinaryMessenger,TaskQueue } from '@ohos/flutter_ohos/src/main/ets/plugi
 import MessageCodec from '@ohos/flutter_ohos/src/main/ets/plugin/common/MessageCodec';
 import { ByteBuffer } from '@ohos/flutter_ohos/src/main/ets/util/ByteBuffer';
 
-// Manual post-generation fix: the OHOS pigeon fork still emits number[] for
-// byte arrays here. Keep these bridge payloads as Uint8Array until upstream is fixed.
-
+// Manual post-generation fix: the OHOS Pigeon generator currently emits
+// number[] for Dart Uint8List. StandardMessageCodec encodes number[] as a
+// Dart List, so byte payloads must stay Uint8Array on the ArkTS side.
 
 /** Error class for passing custom error details to Flutter via a thrown PlatformException. */
 export class FlutterError implements Error {
@@ -447,6 +447,86 @@ export class NativeHttpMultipartRequestOhos {
   }
 }
 
+/* Generated class from Pigeon that represents data sent in messages.*/
+export class NativeWebSocketRequestOhos {
+  private url?: string;
+
+  public setUrl(url:string):void {
+    this.url = url;
+  }
+
+  getUrl(): string | undefined{
+    return this.url;
+  }
+
+  private headers?: Map<string, string>;
+
+  public setHeaders(headers:Map<string, string>):void {
+    this.headers = headers;
+  }
+
+  getHeaders(): Map<string, string> | undefined{
+    return this.headers;
+  }
+
+  private protocols?: Array<string>;
+
+  public setProtocols(protocols:Array<string>):void {
+    this.protocols = protocols;
+  }
+
+  getProtocols(): Array<string> | undefined{
+    return this.protocols;
+  }
+
+  private connectTimeoutMs?: number;
+
+  public setConnectTimeoutMs(connectTimeoutMs:number):void {
+    this.connectTimeoutMs = connectTimeoutMs;
+  }
+
+  getConnectTimeoutMs(): number | undefined{
+    return this.connectTimeoutMs;
+  }
+
+  constructor(url?: string, headers?: Map<string, string>, protocols?: Array<string>, connectTimeoutMs?: number) {
+    this.url = url;
+    this.headers = headers;
+    this.protocols = protocols;
+    this.connectTimeoutMs = connectTimeoutMs;
+  }
+
+  toList(): Object[] {
+    let arr: Object[] = new Array();
+    if(this.url !==undefined){
+      arr.push(this.url);
+    }
+    if(this.headers !==undefined){
+      arr.push(this.headers);
+    }
+    if(this.protocols !==undefined){
+      arr.push(this.protocols);
+    }
+    if(this.connectTimeoutMs !==undefined){
+      arr.push(this.connectTimeoutMs);
+    }
+    return arr;
+  }
+
+  static fromList(arr: Object[]): NativeWebSocketRequestOhos {
+    let pigeonResult: NativeWebSocketRequestOhos = new NativeWebSocketRequestOhos();
+    let url: Object = arr[0];
+    pigeonResult.setUrl(url as string);
+    let headers: Object = arr[1];
+    pigeonResult.setHeaders(headers as Map<string, string>);
+    let protocols: Object = arr[2];
+    pigeonResult.setProtocols(protocols as Array<string>);
+    let connectTimeoutMs: Object = arr[3];
+    pigeonResult.setConnectTimeoutMs(connectTimeoutMs as number);
+    return pigeonResult;
+  }
+}
+
 export class PigeonCodec extends StandardMessageCodec {
   static readonly INSTANCE: PigeonCodec  = new PigeonCodec();
 
@@ -469,6 +549,8 @@ export class PigeonCodec extends StandardMessageCodec {
         return NativeHttpStreamHeadersOhos.fromList(super.readValue(buffer) as Object[]);
       case this.getByte(132):
         return NativeHttpMultipartRequestOhos.fromList(super.readValue(buffer) as Object[]);
+      case this.getByte(133):
+        return NativeWebSocketRequestOhos.fromList(super.readValue(buffer) as Object[]);
       default:
         return super.readValueOfType(type, buffer);
     }
@@ -487,6 +569,9 @@ export class PigeonCodec extends StandardMessageCodec {
     } else if (value instanceof NativeHttpMultipartRequestOhos) {
       stream.writeUint8(this.getByte(132));
       this.writeValue(stream, (value as NativeHttpMultipartRequestOhos).toList());
+    } else if (value instanceof NativeWebSocketRequestOhos) {
+      stream.writeUint8(this.getByte(133));
+      this.writeValue(stream, (value as NativeWebSocketRequestOhos).toList());
     } else {
       super.writeValue(stream, value);
     }
@@ -511,6 +596,14 @@ export abstract class NativeHttpApiOhos {
   abstract sendMultipartRequest(requestId: number , request: NativeHttpMultipartRequestOhos , result: Result<NativeHttpResponseOhos>): void;
 
   abstract cancelMultipartRequest(requestId: number ): void;
+
+  abstract connectWebSocket(socketId: number , request: NativeWebSocketRequestOhos , result: Result<string>): void;
+
+  abstract sendWebSocketText(socketId: number , text: string , result: Result<void>): void;
+
+  abstract sendWebSocketBytes(socketId: number , bytes: Uint8Array , result: Result<void>): void;
+
+  abstract closeWebSocket(socketId: number , code: number , reason: string , result: Result<void>): void;
   /** The codec used by NativeHttpApiOhos. */
   static getCodec(): MessageCodec<Object>{
     return PigeonCodec.INSTANCE;
@@ -647,6 +740,118 @@ export abstract class NativeHttpApiOhos {
         channel.setMessageHandler(null);
       }
     }
+    {
+      let channel: BasicMessageChannel<Object> =
+          new BasicMessageChannel(
+              binaryMessenger, "dev.flutter.pigeon.ohos_http.NativeHttpApiOhos.connectWebSocket", NativeHttpApiOhos.getCodec());
+      if (api != null) {
+        channel.setMessageHandler({
+            onMessage(message: Object ,reply: Reply<Object> ) {
+              let args: Array<Object> = message as Array<Object>;
+              class ResultImp implements Result<string>{
+                    success(result: string): void {
+                      let res: Array<Object> = [];
+                      res.push(result);
+                      reply.reply(res);
+                    }
+
+                    error(error: Error): void {
+                      let wrappedError: Array<Object> = wrapError(error);
+                      reply.reply(wrappedError);
+                    }
+              }
+              let resultCallback: Result<string> = new ResultImp();
+
+              api!.connectWebSocket(args[0] as number, args[1] as NativeWebSocketRequestOhos, resultCallback);
+            } });
+      } else {
+        channel.setMessageHandler(null);
+      }
+    }
+    {
+      let channel: BasicMessageChannel<Object> =
+          new BasicMessageChannel(
+              binaryMessenger, "dev.flutter.pigeon.ohos_http.NativeHttpApiOhos.sendWebSocketText", NativeHttpApiOhos.getCodec());
+      if (api != null) {
+        channel.setMessageHandler({
+            onMessage(message: Object ,reply: Reply<Object> ) {
+              let args: Array<Object> = message as Array<Object>;
+              class ResultImp implements Result<void>{
+                    success(result: void): void {
+                      let res: Array<Object> = [];
+                      res.push(null);
+                      reply.reply(res);
+                    }
+
+                    error(error: Error): void {
+                      let wrappedError: Array<Object> = wrapError(error);
+                      reply.reply(wrappedError);
+                    }
+              }
+              let resultCallback: Result<void> = new ResultImp();
+
+              api!.sendWebSocketText(args[0] as number, args[1] as string, resultCallback);
+            } });
+      } else {
+        channel.setMessageHandler(null);
+      }
+    }
+    {
+      let channel: BasicMessageChannel<Object> =
+          new BasicMessageChannel(
+              binaryMessenger, "dev.flutter.pigeon.ohos_http.NativeHttpApiOhos.sendWebSocketBytes", NativeHttpApiOhos.getCodec());
+      if (api != null) {
+        channel.setMessageHandler({
+            onMessage(message: Object ,reply: Reply<Object> ) {
+              let args: Array<Object> = message as Array<Object>;
+              class ResultImp implements Result<void>{
+                    success(result: void): void {
+                      let res: Array<Object> = [];
+                      res.push(null);
+                      reply.reply(res);
+                    }
+
+                    error(error: Error): void {
+                      let wrappedError: Array<Object> = wrapError(error);
+                      reply.reply(wrappedError);
+                    }
+              }
+              let resultCallback: Result<void> = new ResultImp();
+
+              api!.sendWebSocketBytes(args[0] as number, args[1] as Uint8Array, resultCallback);
+            } });
+      } else {
+        channel.setMessageHandler(null);
+      }
+    }
+    {
+      let channel: BasicMessageChannel<Object> =
+          new BasicMessageChannel(
+              binaryMessenger, "dev.flutter.pigeon.ohos_http.NativeHttpApiOhos.closeWebSocket", NativeHttpApiOhos.getCodec());
+      if (api != null) {
+        channel.setMessageHandler({
+            onMessage(message: Object ,reply: Reply<Object> ) {
+              let args: Array<Object> = message as Array<Object>;
+              class ResultImp implements Result<void>{
+                    success(result: void): void {
+                      let res: Array<Object> = [];
+                      res.push(null);
+                      reply.reply(res);
+                    }
+
+                    error(error: Error): void {
+                      let wrappedError: Array<Object> = wrapError(error);
+                      reply.reply(wrappedError);
+                    }
+              }
+              let resultCallback: Result<void> = new ResultImp();
+
+              api!.closeWebSocket(args[0] as number, args[1] as number, args[2] as string, resultCallback);
+            } });
+      } else {
+        channel.setMessageHandler(null);
+      }
+    }
   }
 }
 /* Generated class from Pigeon that represents Flutter messages that can be called from ArkTS.*/
@@ -664,7 +869,7 @@ export class NativeHttpFlutterApiOhos {
 
   onStreamHeaders(requestIdArg: number,responseArg: NativeHttpStreamHeadersOhos, callback: Reply<void>) {
     const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onStreamHeaders';
-    let channel: BasicMessageChannel<Object> = 
+    let channel: BasicMessageChannel<Object> =
         new BasicMessageChannel<Object>(
             this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
     channel.send(
@@ -684,12 +889,12 @@ export class NativeHttpFlutterApiOhos {
           }  else {
             let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
             callback.reply(connErr);
-          } 
+          }
         });
   }
   onStreamData(requestIdArg: number,chunkArg: Uint8Array, callback: Reply<void>) {
     const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onStreamData';
-    let channel: BasicMessageChannel<Object> = 
+    let channel: BasicMessageChannel<Object> =
         new BasicMessageChannel<Object>(
             this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
     channel.send(
@@ -709,12 +914,12 @@ export class NativeHttpFlutterApiOhos {
           }  else {
             let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
             callback.reply(connErr);
-          } 
+          }
         });
   }
   onStreamComplete(requestIdArg: number,statusCodeArg: number, callback: Reply<void>) {
     const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onStreamComplete';
-    let channel: BasicMessageChannel<Object> = 
+    let channel: BasicMessageChannel<Object> =
         new BasicMessageChannel<Object>(
             this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
     channel.send(
@@ -734,12 +939,12 @@ export class NativeHttpFlutterApiOhos {
           }  else {
             let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
             callback.reply(connErr);
-          } 
+          }
         });
   }
   onStreamError(requestIdArg: number,codeArg: string,messageArg: string, callback: Reply<void>) {
     const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onStreamError';
-    let channel: BasicMessageChannel<Object> = 
+    let channel: BasicMessageChannel<Object> =
         new BasicMessageChannel<Object>(
             this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
     channel.send(
@@ -759,16 +964,116 @@ export class NativeHttpFlutterApiOhos {
           }  else {
             let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
             callback.reply(connErr);
-          } 
+          }
         });
   }
   onUploadProgress(requestIdArg: number,bytesSentArg: number,totalBytesArg: number, callback: Reply<void>) {
     const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onUploadProgress';
-    let channel: BasicMessageChannel<Object> = 
+    let channel: BasicMessageChannel<Object> =
         new BasicMessageChannel<Object>(
             this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
     channel.send(
         [requestIdArg, bytesSentArg, totalBytesArg],
+        channelReply => {
+          if (Array.isArray(channelReply)) {
+            let listReply: ESObject[] = channelReply as ESObject[] ;
+            if (listReply.length > 1) {
+              let arrFirst:string = listReply[0] as string;
+              let arrSecond:string = listReply[1] as string;
+              let arrThird:string = listReply[2] as string;
+              let replyArr:ESObject = new FlutterError(arrFirst, arrSecond, arrThird)
+              callback.reply(replyArr);
+            } else {
+              callback.reply();
+            }
+          }  else {
+            let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
+            callback.reply(connErr);
+          }
+        });
+  }
+  onWebSocketText(socketIdArg: number,textArg: string, callback: Reply<void>) {
+    const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onWebSocketText';
+    let channel: BasicMessageChannel<Object> =
+        new BasicMessageChannel<Object>(
+            this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
+    channel.send(
+        [socketIdArg, textArg],
+        channelReply => {
+          if (Array.isArray(channelReply)) {
+            let listReply: ESObject[] = channelReply as ESObject[] ;
+            if (listReply.length > 1) {
+              let arrFirst:string = listReply[0] as string;
+              let arrSecond:string = listReply[1] as string;
+              let arrThird:string = listReply[2] as string;
+              let replyArr:ESObject = new FlutterError(arrFirst, arrSecond, arrThird)
+              callback.reply(replyArr);
+            } else {
+              callback.reply();
+            }
+          }  else {
+            let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
+            callback.reply(connErr);
+          }
+        });
+  }
+  onWebSocketBytes(socketIdArg: number,bytesArg: Uint8Array, callback: Reply<void>) {
+    const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onWebSocketBytes';
+    let channel: BasicMessageChannel<Object> =
+        new BasicMessageChannel<Object>(
+            this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
+    channel.send(
+        [socketIdArg, bytesArg],
+        channelReply => {
+          if (Array.isArray(channelReply)) {
+            let listReply: ESObject[] = channelReply as ESObject[] ;
+            if (listReply.length > 1) {
+              let arrFirst:string = listReply[0] as string;
+              let arrSecond:string = listReply[1] as string;
+              let arrThird:string = listReply[2] as string;
+              let replyArr:ESObject = new FlutterError(arrFirst, arrSecond, arrThird)
+              callback.reply(replyArr);
+            } else {
+              callback.reply();
+            }
+          }  else {
+            let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
+            callback.reply(connErr);
+          }
+        });
+  }
+  onWebSocketClosed(socketIdArg: number,codeArg: number,reasonArg: string, callback: Reply<void>) {
+    const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onWebSocketClosed';
+    let channel: BasicMessageChannel<Object> =
+        new BasicMessageChannel<Object>(
+            this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
+    channel.send(
+        [socketIdArg, codeArg, reasonArg],
+        channelReply => {
+          if (Array.isArray(channelReply)) {
+            let listReply: ESObject[] = channelReply as ESObject[] ;
+            if (listReply.length > 1) {
+              let arrFirst:string = listReply[0] as string;
+              let arrSecond:string = listReply[1] as string;
+              let arrThird:string = listReply[2] as string;
+              let replyArr:ESObject = new FlutterError(arrFirst, arrSecond, arrThird)
+              callback.reply(replyArr);
+            } else {
+              callback.reply();
+            }
+          }  else {
+            let connErr:ESObject = new FlutterError('channel-error', "Unable to establish connection on channel: " + channelName + ".", "")
+            callback.reply(connErr);
+          }
+        });
+  }
+  onWebSocketError(socketIdArg: number,codeArg: string,messageArg: string, callback: Reply<void>) {
+    const channelName: string = 'dev.flutter.pigeon.ohos_http.NativeHttpFlutterApiOhos.onWebSocketError';
+    let channel: BasicMessageChannel<Object> = 
+        new BasicMessageChannel<Object>(
+            this.binaryMessenger, channelName, NativeHttpFlutterApiOhos.getCodec());
+    channel.send(
+        [socketIdArg, codeArg, messageArg],
         channelReply => {
           if (Array.isArray(channelReply)) {
             let listReply: ESObject[] = channelReply as ESObject[] ;
