@@ -1758,6 +1758,7 @@ void PerformCurlMultipartRequest(const std::shared_ptr<MultipartRequestTask>& ta
   std::vector<CurlMultipartFileSource> upload_file_sources;
   upload_files.reserve(parsed_files.size());
   upload_file_sources.reserve(parsed_files.size());
+  uint64_t file_payload_bytes = 0;
 
   for (const auto& file : parsed_files) {
     struct stat upload_file_stat {};
@@ -1783,6 +1784,9 @@ void PerformCurlMultipartRequest(const std::shared_ptr<MultipartRequestTask>& ta
     CurlMultipartFileSource& upload_file_source = upload_file_sources.back();
     upload_files.push_back(std::move(upload_file));
     const curl_off_t upload_file_size = static_cast<curl_off_t>(upload_file_stat.st_size);
+    if (upload_file_stat.st_size > 0) {
+      file_payload_bytes += static_cast<uint64_t>(upload_file_stat.st_size);
+    }
 
     curl_mimepart* file_part = curl_mime_addpart(mime.get());
     if (file_part == nullptr) {
@@ -1887,6 +1891,29 @@ void PerformCurlMultipartRequest(const std::shared_ptr<MultipartRequestTask>& ta
     }
 
     std::string message = error_buffer[0] != '\0' ? error_buffer : curl_easy_strerror(perform_result);
+    message += " [curl_code=";
+    message += std::to_string(static_cast<int>(perform_result));
+    message += "; request_id=";
+    message += std::to_string(request_id);
+    message += "; method=";
+    message += method;
+    message += "; fields=";
+    message += std::to_string(parsed_fields.size());
+    message += "; files=";
+    message += std::to_string(parsed_files.size());
+    message += "; file_payload_bytes=";
+    message += std::to_string(file_payload_bytes);
+    message += "; upload_progress_bytes=";
+    const int64_t uploaded_bytes = task->last_uploaded_bytes.load();
+    const int64_t total_upload_bytes = task->last_total_bytes.load();
+    if (uploaded_bytes >= 0 && total_upload_bytes >= 0) {
+      message += std::to_string(uploaded_bytes);
+      message += "/";
+      message += std::to_string(total_upload_bytes);
+    } else {
+      message += "not_reported";
+    }
+    message += "]";
     fail_request("HTTP_FFI_CURL_ERROR", message);
     return;
   }
