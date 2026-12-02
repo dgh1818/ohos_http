@@ -18,6 +18,8 @@ import { NativeHttpRequestCommand } from './NativeHttpRequestWorkerModels';
 import { NativeMultipartUploadCommand } from './NativeMultipartUploadWorkerModels';
 import { URLSessionManager } from './URLSessionManager';
 
+const WEBSOCKET_CLOSE_TIMEOUT_MS = 5000;
+
 interface NativeSingleRequestState {
   worker: worker.ThreadWorker;
   result: Result<NativeHttpResponseOhos>;
@@ -37,6 +39,8 @@ interface NativeMultipartRequestState {
 interface NativeWebSocketState {
   socket: webSocket.WebSocket;
   connectResult?: Result<string>;
+  connectTimer?: number;
+  cleanupCredentials?: () => void;
   protocol: string;
   tlsState: string;
 }
@@ -286,13 +290,17 @@ export class NativeHttpApiImpl extends NativeHttpApiOhos {
 
     const existing = this.webSockets.get(socketId);
     if (existing) {
-      try {
-        existing.socket.close();
-      } catch (_) {}
-      this.webSockets.delete(socketId);
+      result.error(new FlutterError('WEBSOCKET_DUPLICATE', 'websocket_duplicate', 'WebSocket ID is already in use.'));
+      return;
     }
 
-    const socket = webSocket.createWebSocket();
+    let socket: webSocket.WebSocket;
+    try {
+      socket = webSocket.createWebSocket();
+    } catch (error) {
+      result.error(new FlutterError('WEBSOCKET_CONNECT_FAILED', 'websocket_connect_failed', `${error}`));
+      return;
+    }
     const options: webSocket.WebSocketRequestOptions = {
       header: this.toHeaderRecord(requestData.getHeaders()),
     };
@@ -300,8 +308,6 @@ export class NativeHttpApiImpl extends NativeHttpApiOhos {
     if (protocols.length > 0) {
       options.protocol = protocols.join(', ');
     }
-    URLSessionManager.applyToWebSocketOptions(this.context, options, url);
-
     const state: NativeWebSocketState = {
       socket: socket,
       connectResult: result,
@@ -309,37 +315,34 @@ export class NativeHttpApiImpl extends NativeHttpApiOhos {
       tlsState: this.describeWebSocketTlsState(options),
     };
     this.webSockets.set(socketId, state);
-    this.attachWebSocketHandlers(socketId, socket);
+    state.connectTimer = setTimeout(() => {
+      this.failWebSocket(socketId, state, 'WEBSOCKET_TIMEOUT', 'WebSocket handshake timed out.');
+    }, requestData.getConnectTimeoutMs() ?? 30000);
 
     try {
-      socket.connect(url, options)
-        .then((connected: boolean) => {
-          if (connected) {
-            this.finishWebSocketConnectSuccess(socketId);
+      this.attachWebSocketHandlers(socketId, state);
+      URLSessionManager.applyToWebSocketOptions(this.context, options, url)
+        .then(async (cleanup) => {
+          if (this.webSockets.get(socketId) !== state) {
+            cleanup?.();
             return;
           }
-          this.finishWebSocketConnectError(
-            socketId,
-            'WEBSOCKET_CONNECT_FAILED',
-            'websocket_connect_failed',
-            'WebSocket connect returned false.',
-          );
+          state.cleanupCredentials = cleanup;
+          state.tlsState = this.describeWebSocketTlsState(options);
+          const accepted = await socket.connect(url, options);
+          if (this.webSockets.get(socketId) !== state) {
+            if (accepted) {
+              this.abortWebSocket(socket);
+            }
+          } else if (!accepted && state.connectResult) {
+            this.failWebSocket(socketId, state, 'WEBSOCKET_CONNECT_FAILED', 'WebSocket connect returned false.');
+          }
         })
         .catch((error: BusinessError) => {
-          this.finishWebSocketConnectError(
-            socketId,
-            'WEBSOCKET_CONNECT_FAILED',
-            'websocket_connect_failed',
-            this.describeBusinessError(error),
-          );
+          this.failWebSocket(socketId, state, 'WEBSOCKET_CONNECT_FAILED', this.describeBusinessError(error));
         });
     } catch (error) {
-      this.finishWebSocketConnectError(
-        socketId,
-        'WEBSOCKET_CONNECT_FAILED',
-        'websocket_connect_failed',
-        `${error}`,
-      );
+      this.failWebSocket(socketId, state, 'WEBSOCKET_CONNECT_FAILED', `${error}`);
     }
   }
 
@@ -414,149 +417,181 @@ export class NativeHttpApiImpl extends NativeHttpApiOhos {
       result.error(new FlutterError('WEBSOCKET_CLOSED', 'websocket_closed', 'WebSocket is closed.'));
       return;
     }
+    if (state.connectResult) {
+      this.failWebSocket(socketId, state, 'WEBSOCKET_CANCELLED', 'WebSocket handshake was cancelled.');
+      result.success();
+      return;
+    }
 
-    const completeClose = (closed: boolean) => {
-      this.webSockets.delete(socketId);
-      if (closed) {
-        result.success();
+    this.releaseWebSocket(socketId, state);
+    const options: webSocket.WebSocketCloseOptions = {};
+    if (code > 0) {
+      options.code = code;
+    }
+    if (reason.length > 0) {
+      options.reason = reason;
+    }
+    let pendingResult: Result<void> | undefined = result;
+    const completeClose = (error?: FlutterError): void => {
+      const pending = pendingResult;
+      if (!pending) {
         return;
       }
-      result.error(new FlutterError('WEBSOCKET_CLOSE_FAILED', 'websocket_close_failed', 'WebSocket close returned false.'));
+      pendingResult = undefined;
+      clearTimeout(closeTimer);
+      if (error) {
+        pending.error(error);
+      } else {
+        pending.success();
+      }
     };
-
-    try {
-      if (code > 0 || reason.length > 0) {
-        const options: webSocket.WebSocketCloseOptions = {};
-        if (code > 0) {
-          options.code = code;
-        }
-        if (reason.length > 0) {
-          options.reason = reason;
-        }
-        state.socket.close(options)
-          .then(completeClose)
-          .catch((error: BusinessError) => {
-            result.error(new FlutterError(
-              'WEBSOCKET_CLOSE_FAILED',
-              'websocket_close_failed',
-              this.withWebSocketTlsState(state, this.describeBusinessError(error)),
-            ));
-          });
-        return;
+    const closeTimer = setTimeout(() => {
+      this.abortWebSocket(state.socket);
+      completeClose(new FlutterError('WEBSOCKET_CLOSE_TIMEOUT', 'websocket_close_timeout', 'WebSocket close timed out.'));
+    }, WEBSOCKET_CLOSE_TIMEOUT_MS);
+    const failClose = (message: string): void => {
+      if (pendingResult) {
+        this.abortWebSocket(state.socket);
+        completeClose(new FlutterError(
+          'WEBSOCKET_CLOSE_FAILED', 'websocket_close_failed', this.withWebSocketTlsState(state, message),
+        ));
       }
-
-      state.socket.close()
-        .then(completeClose)
-        .catch((error: BusinessError) => {
-          result.error(new FlutterError(
-            'WEBSOCKET_CLOSE_FAILED',
-            'websocket_close_failed',
-            this.withWebSocketTlsState(state, this.describeBusinessError(error)),
-          ));
-        });
+    };
+    try {
+      const closing = code > 0 || reason.length > 0 ? state.socket.close(options) : state.socket.close();
+      closing.then((closed: boolean) => {
+        if (closed) {
+          completeClose();
+        } else {
+          failClose('WebSocket close returned false.');
+        }
+      }).catch((error: BusinessError) => {
+        failClose(this.describeBusinessError(error));
+      });
     } catch (error) {
-      result.error(new FlutterError(
-        'WEBSOCKET_CLOSE_FAILED',
-        'websocket_close_failed',
-        this.withWebSocketTlsState(state, `${error}`),
-      ));
+      failClose(`${error}`);
     }
   }
 
-  private attachWebSocketHandlers(socketId: number, socket: webSocket.WebSocket): void {
+  disposeWebSockets(): void {
+    this.webSockets.forEach((state, socketId) => {
+      if (state.connectResult) {
+        this.failWebSocket(socketId, state, 'WEBSOCKET_CANCELLED', 'WebSocket engine detached.');
+      } else {
+        this.releaseWebSocket(socketId, state);
+        this.abortWebSocket(state.socket);
+      }
+    });
+  }
+
+  private attachWebSocketHandlers(socketId: number, state: NativeWebSocketState): void {
+    const socket = state.socket;
     socket.on('open', (error: BusinessError, _value: Object) => {
-      if (error) {
-        this.finishWebSocketConnectError(
-          socketId,
-          'WEBSOCKET_CONNECT_FAILED',
-          'websocket_connect_failed',
-          this.describeBusinessError(error),
-        );
+      if (this.webSockets.get(socketId) !== state || !state.connectResult) {
         return;
       }
-      this.finishWebSocketConnectSuccess(socketId);
+      if (error && error.code !== 0) {
+        this.failWebSocket(socketId, state, 'WEBSOCKET_CONNECT_FAILED', this.describeBusinessError(error));
+        return;
+      }
+      const result = state.connectResult;
+      state.connectResult = undefined;
+      this.clearWebSocketHandshake(state);
+      result.success(state.protocol);
     });
 
     socket.on('headerReceive', (headers: webSocket.ResponseHeaders) => {
-      const protocol = this.extractHeaderValue(headers, 'sec-websocket-protocol');
-      if (!protocol || protocol.length === 0) {
-        return;
-      }
-      const state = this.webSockets.get(socketId);
-      if (state) {
-        state.protocol = protocol;
+      if (this.webSockets.get(socketId) === state) {
+        const protocol = this.extractHeaderValue(headers, 'sec-websocket-protocol');
+        if (protocol) {
+          state.protocol = protocol;
+        }
       }
     });
 
     socket.on('message', (error: BusinessError, data: string | ArrayBuffer) => {
-      if (error) {
-        this.handleWebSocketRuntimeError(socketId, 'WEBSOCKET_MESSAGE_FAILED', this.describeBusinessError(error));
+      if (this.webSockets.get(socketId) !== state) {
         return;
       }
-
-      const state = this.webSockets.get(socketId);
-      if (!state) {
+      if (error && error.code !== 0) {
+        this.failWebSocket(socketId, state, 'WEBSOCKET_MESSAGE_FAILED', this.describeBusinessError(error));
         return;
       }
-
       if (typeof data === 'string') {
         this.flutterApi.onWebSocketText(socketId, data, { reply: () => {} });
-        return;
+      } else {
+        this.flutterApi.onWebSocketBytes(socketId, new Uint8Array(data), { reply: () => {} });
       }
-
-      const bytes = new Uint8Array(data);
-      this.flutterApi.onWebSocketBytes(socketId, bytes, { reply: () => {} });
     });
 
     socket.on('close', (error: BusinessError, closeResult: webSocket.CloseResult) => {
-      if (error) {
-        this.handleWebSocketRuntimeError(socketId, 'WEBSOCKET_CLOSE_RECEIVE_FAILED', this.describeBusinessError(error));
+      if (this.webSockets.get(socketId) !== state) {
         return;
       }
-
-      this.webSockets.delete(socketId);
-      this.flutterApi.onWebSocketClosed(socketId, closeResult.code, closeResult.reason, { reply: () => {} });
+      if (error && error.code !== 0) {
+        this.failWebSocket(socketId, state, 'WEBSOCKET_CLOSE_RECEIVE_FAILED', this.describeBusinessError(error));
+        return;
+      }
+      if (state.connectResult) {
+        this.failWebSocket(socketId, state, 'WEBSOCKET_CONNECT_FAILED',
+          `WebSocket closed before opening (${closeResult.code}): ${closeResult.reason}`, false);
+      } else {
+        this.releaseWebSocket(socketId, state);
+        this.flutterApi.onWebSocketClosed(socketId, closeResult.code, closeResult.reason, { reply: () => {} });
+      }
     });
 
     socket.on('error', (error: BusinessError) => {
-      this.handleWebSocketRuntimeError(socketId, 'WEBSOCKET_ERROR', this.describeBusinessError(error));
+      this.failWebSocket(socketId, state, 'WEBSOCKET_ERROR', this.describeBusinessError(error));
     });
   }
 
-  private finishWebSocketConnectSuccess(socketId: number): void {
-    const state = this.webSockets.get(socketId);
-    if (!state || !state.connectResult) {
+  private failWebSocket(
+    socketId: number, state: NativeWebSocketState, code: string, message: string, closeSocket: boolean = true,
+  ): void {
+    if (this.webSockets.get(socketId) !== state) {
       return;
     }
     const result = state.connectResult;
     state.connectResult = undefined;
-    result.success(state.protocol);
-  }
-
-  private finishWebSocketConnectError(socketId: number, code: string, name: string, message: string): void {
-    const state = this.webSockets.get(socketId);
-    const errorMessage = state ? this.withWebSocketTlsState(state, message) : message;
-    console.error(`[NativeHttpApi] connectWebSocket[${socketId}] FAILED: ${errorMessage}`);
-    this.webSockets.delete(socketId);
-    if (state && state.connectResult) {
-      const result = state.connectResult;
-      state.connectResult = undefined;
-      result.error(new FlutterError(code, name, errorMessage));
-      return;
-    }
-    this.flutterApi.onWebSocketError(socketId, code, errorMessage, { reply: () => {} });
-  }
-
-  private handleWebSocketRuntimeError(socketId: number, code: string, message: string): void {
-    const state = this.webSockets.get(socketId);
-    const errorMessage = state ? this.withWebSocketTlsState(state, message) : message;
+    const errorMessage = this.withWebSocketTlsState(state, message);
     console.error(`[NativeHttpApi] webSocket[${socketId}] ${code}: ${errorMessage}`);
-    if (state && state.connectResult) {
-      this.finishWebSocketConnectError(socketId, code, 'websocket_connect_failed', message);
-      return;
+    this.releaseWebSocket(socketId, state);
+    if (closeSocket) {
+      this.abortWebSocket(state.socket);
     }
+    if (result) {
+      result.error(new FlutterError(code, 'websocket_connect_failed', errorMessage));
+    } else {
+      this.flutterApi.onWebSocketError(socketId, code, errorMessage, { reply: () => {} });
+    }
+  }
+
+  private releaseWebSocket(socketId: number, state: NativeWebSocketState): void {
     this.webSockets.delete(socketId);
-    this.flutterApi.onWebSocketError(socketId, code, errorMessage, { reply: () => {} });
+    this.clearWebSocketHandshake(state);
+    try {
+      state.socket.off('open');
+      state.socket.off('headerReceive');
+      state.socket.off('message');
+      state.socket.off('close');
+      state.socket.off('error');
+    } catch (_) {}
+  }
+
+  private clearWebSocketHandshake(state: NativeWebSocketState): void {
+    if (state.connectTimer !== undefined) {
+      clearTimeout(state.connectTimer);
+      state.connectTimer = undefined;
+    }
+    state.cleanupCredentials?.();
+    state.cleanupCredentials = undefined;
+  }
+
+  private abortWebSocket(socket: webSocket.WebSocket): void {
+    try {
+      socket.close().catch(() => {});
+    } catch (_) {}
   }
 
   private describeWebSocketTlsState(options: webSocket.WebSocketRequestOptions): string {

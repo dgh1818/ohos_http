@@ -57,26 +57,31 @@ class OhosWebSocket implements WebSocket {
     _sockets[socketId] = socket;
 
     try {
-      final protocol = await api.connectWebSocket(
-        socketId,
-        NativeWebSocketRequestOhos(
-          url: url.toString(),
-          headers: Map<String, String>.from(
-            headers ?? const <String, String>{},
-          ),
-          protocols: protocolList,
-          connectTimeoutMs: connectTimeout.inMilliseconds,
-        ),
-      );
+      final protocol = await api
+          .connectWebSocket(
+            socketId,
+            NativeWebSocketRequestOhos(
+              url: url.toString(),
+              headers: Map<String, String>.from(
+                headers ?? const <String, String>{},
+              ),
+              protocols: protocolList,
+              connectTimeoutMs: connectTimeout.inMilliseconds,
+            ),
+          )
+          .timeout(connectTimeout);
       socket._protocol = protocol;
       return socket;
     } on PlatformException catch (error) {
       _sockets.remove(socketId);
-      await socket._events.close();
+      unawaited(socket._events.close());
       throw WebSocketException(_formatPlatformException(error));
     } catch (error) {
       _sockets.remove(socketId);
-      await socket._events.close();
+      unawaited(socket._events.close());
+      if (error is TimeoutException) {
+        Future<void>.sync(() => api.closeWebSocket(socketId, 0, '')).ignore();
+      }
       throw WebSocketException(error.toString());
     }
   }
@@ -110,10 +115,12 @@ class OhosWebSocket implements WebSocket {
     _checkCloseReason(reason);
     _closed = true;
     try {
-      await _nativeApi.closeWebSocket(_socketId, code ?? 0, reason ?? '');
+      await _nativeApi
+          .closeWebSocket(_socketId, code ?? 0, reason ?? '')
+          .timeout(const Duration(seconds: 30));
     } finally {
       _sockets.remove(_socketId);
-      await _events.close();
+      unawaited(_events.close());
     }
   }
 
@@ -131,24 +138,24 @@ class OhosWebSocket implements WebSocket {
     _events.add(BinaryDataReceived(bytes));
   }
 
-  Future<void> _onClosed(int code, String reason) async {
+  void _onClosed(int code, String reason) {
     if (_closed) {
       return;
     }
     _closed = true;
     _events.add(CloseReceived(code == 0 ? null : code, reason));
     _sockets.remove(_socketId);
-    await _events.close();
+    unawaited(_events.close());
   }
 
-  Future<void> _onError(String code, String message) async {
+  void _onError(String code, String message) {
     if (_closed) {
       return;
     }
     _closed = true;
     _events.add(CloseReceived(1006, '$code: $message'));
     _sockets.remove(_socketId);
-    await _events.close();
+    unawaited(_events.close());
   }
 
   void _handleSendError(Object error, StackTrace stackTrace) {
@@ -251,7 +258,7 @@ class _OhosWebSocketFlutterApi extends NativeHttpFlutterApiOhos {
 
   @override
   Future<void> onWebSocketClosed(int socketId, int code, String reason) async {
-    await OhosWebSocket._sockets[socketId]?._onClosed(code, reason);
+    OhosWebSocket._sockets[socketId]?._onClosed(code, reason);
   }
 
   @override
@@ -260,6 +267,6 @@ class _OhosWebSocketFlutterApi extends NativeHttpFlutterApiOhos {
     String code,
     String message,
   ) async {
-    await OhosWebSocket._sockets[socketId]?._onError(code, message);
+    OhosWebSocket._sockets[socketId]?._onError(code, message);
   }
 }
